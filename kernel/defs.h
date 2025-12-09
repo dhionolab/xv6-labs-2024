@@ -67,6 +67,11 @@ void            ramdiskrw(struct buf*);
 void*           kalloc(void);
 void            kfree(void *);
 void            kinit(void);
+#ifdef LAB_PGTBL
+void            superfree(void *pa);
+void*           superalloc(void);
+pte_t*          superwalk(pagetable_t pagetable, uint64 va, int alloc);
+#endif
 
 // log.c
 void            initlog(int, struct superblock*);

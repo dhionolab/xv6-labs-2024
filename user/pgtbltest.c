@@ -87,6 +87,8 @@ print_kpgtbl()
 void
 supercheck(uint64 s)
 {
+  // printf("check va %p\n", (void*)s);
+  // kpgtbl();
   pte_t last_pte = 0;
 
   for (uint64 p = s;  p < s + 512 * PGSIZE; p += PGSIZE) {
@@ -101,11 +103,9 @@ supercheck(uint64 s)
     }
     last_pte = pte;
   }
-
   for(int i = 0; i < 512; i += PGSIZE){
     *(int*)(s+i) = i;
   }
-
   for(int i = 0; i < 512; i += PGSIZE){
     if(*(int*)(s+i) != i)
       err("wrong value");
