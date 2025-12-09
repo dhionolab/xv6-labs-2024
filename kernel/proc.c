@@ -145,6 +145,8 @@ found:
   memset(&p->context, 0, sizeof(p->context));
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
+  memset(p->vmas, 0, sizeof(p->vmas));
+  p->vma_sz = 0;
 
   return p;
 }
@@ -296,6 +298,14 @@ fork(void)
   }
   np->sz = p->sz;
 
+  for (int i = 0; i < VMA_NUM; i++) {
+    struct vma* v = &(p->vmas[i]);
+    if (v->ref) {
+      np->vmas[i] = *v;
+      filedup(v->f);
+    }
+  }
+
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
 
@@ -357,6 +367,13 @@ exit(int status)
       struct file *f = p->ofile[fd];
       fileclose(f);
       p->ofile[fd] = 0;
+    }
+  }
+  
+  for (int i = 0; i < VMA_NUM; i++) {
+    struct vma* v = &(p->vmas[i]);
+    if (v->ref) {
+      do_unmap(v, v->len, v->addr);
     }
   }
 
@@ -692,4 +709,51 @@ procdump(void)
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
   }
+}
+
+struct vma*
+alloc_vma(struct file* f, int len, int permissions, int off, int flags) {
+  struct proc* p = myproc();
+  int space_enough = 0;
+  int empty_idx = -1;
+  for (int i = 0; i < VMA_NUM; i++) {
+    if (p->vmas[i].ref == 0) {
+      empty_idx = i;
+      if (p->vmas[i].len >= len) {
+        space_enough = 1;
+        break;
+      }
+    }
+  }
+  if (empty_idx < 0) {
+    panic("alloc vma failed\n");
+    return 0;
+  }
+  filedup(f);
+  if (!space_enough) {
+    p->vma_sz += PGROUNDUP(len);
+    p->vmas[empty_idx].addr = TRAPFRAME - PGSIZE - p->vma_sz;
+  }
+  p->vmas[empty_idx].f = f;
+  p->vmas[empty_idx].len = len;
+  p->vmas[empty_idx].ref = 1;
+  p->vmas[empty_idx].permissions = permissions;
+  p->vmas[empty_idx].off = off;
+  p->vmas[empty_idx].flags = flags;
+  // printf("allocated vma: addr %p\n", (void*)(p->vmas[empty_idx].addr));
+  return &(p->vmas[empty_idx]);
+}
+
+int
+get_vma_idx(uint64 addr, struct proc* p) {
+  int vma_idx = -1;
+  for (int i = 0; i < VMA_NUM; i++) {
+    if (p->vmas[i].ref) {
+      if (addr >= p->vmas[i].addr && addr < p->vmas[i].addr + p->vmas[i].len) {
+        vma_idx = i;
+        break;
+      }
+    }
+  }
+  return vma_idx;
 }

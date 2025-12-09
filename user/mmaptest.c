@@ -258,6 +258,7 @@ mmap_test(void)
   if(write(fd1, "12345", 5) != 5)
     err("write (1)");
   char *p1 = mmap(0, PGSIZE, PROT_READ, MAP_PRIVATE, fd1, 0);
+  // printf("%s\n", p1);
   if(p1 == MAP_FAILED)
     err("mmap (5)");
   if (close(fd1) == -1)
@@ -278,6 +279,7 @@ mmap_test(void)
   if (unlink("mmap2") == -1)
     err("unlink (2)");
 
+  // printf("p1 %s\n", p1);
   if(memcmp(p1, "12345", 5) != 0)
     err("mmap1 mismatch");
   if(memcmp(p2, "67890", 5) != 0)
@@ -399,6 +401,7 @@ more_test()
   if(st != -1)
     err("child #2 read unmapped memory");
 
+  // printf("############################################################\n");
   // parent should still be able to access the memory.
   *p = 'P';
   *(p+PGSIZE) = 'Q';
@@ -415,6 +418,7 @@ more_test()
   fd = open(f, O_RDONLY);
   if(fd < 0) err("open");
   if(read(fd, buf, PGSIZE) != PGSIZE) err("read");
+  // printf("buf %s\n", buf);
   if(buf[0] != 'P') err("first byte of file is wrong");
   if(read(fd, buf, PGSIZE) != PGSIZE/2) err("read");
   if(buf[0] != 'R') err("first byte of 2nd page of file is wrong");

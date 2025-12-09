@@ -503,3 +503,145 @@ sys_pipe(void)
   }
   return 0;
 }
+
+/*
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset);
+int munmap(void *addr, size_t len);
+*/
+
+int
+repair_vma(int vma_idx, uint64 addr, uint64 err) {
+  struct proc* p = myproc();
+  struct vma* v = &(p->vmas[vma_idx]);
+  if (err == 0xf) {
+    if ((v->permissions & PROT_WRITE) == 0) {
+      return -1;
+    }
+  }
+  struct file* f = v->f;
+  struct inode* ip = f->ip;
+  uint64 off_file = v->off;
+  uint64 va = PGROUNDDOWN(addr);
+  // printf("map va %p\n", (void*)va);
+  uint64 off_vma = va - v->addr;
+  uint64 off = off_vma + off_file;
+  
+  char* mem = (char*)kalloc();
+  memset(mem, 0, PGSIZE);
+  idup(ip);
+  ilock(ip);
+  // printf("ip->size %d\n", ip->size);
+  readi(ip, 0, (uint64)mem, off, PGSIZE);
+  iunlock(ip);
+  iput(ip);
+  
+  int perm = PTE_U;
+  if (v->permissions | PROT_READ) {
+    perm |= PTE_R;
+  }
+  if (v->permissions | PROT_WRITE) {
+    perm |= PTE_W;
+  }
+  mappages(p->pagetable, va, PGSIZE, (uint64)mem, perm);
+  return 0;
+}
+
+uint64
+sys_mmap(void) {
+  uint64 addr;
+  int len;
+  int prot, flags;
+  int fd;
+  struct file* f;
+  int offset;
+  argaddr(0, &addr);
+  argint(1, &len);
+  argint(2, &prot);
+  argint(3, &flags);
+  argfd(4, &fd, &f);
+  argint(5, &offset);
+  if (prot & PROT_WRITE) {
+    if (!f->writable) {
+      if (flags & MAP_SHARED)
+        return -1;
+    } 
+  }
+  // printf("file ref : %d\n", f->ref);
+  struct vma* v = alloc_vma(f, len, prot, offset, flags);
+  if (v == 0) return -1;
+  return v->addr;
+}
+
+int
+do_unmap(struct vma* v, int len, uint64 addr) {
+  struct proc* p = myproc();
+  uint64 start = addr;
+  // printf("len %d, v->len %ld\n", len, v->len);
+  if (v->flags & MAP_SHARED) {
+    idup(v->f->ip);
+    ilock(v->f->ip);
+    int t_len = v->f->ip->size - v->off;
+    int write_back_len = t_len < len? t_len : len;
+    iunlockput(v->f->ip);
+    // printf("write back: start %p, addr %p, write len %d\n", (void*)start, (void*)v->addr, write_back_len);
+    // filewrite(v->f, start, write_back_len);
+    int i = 0, r = 0;
+    int n = write_back_len;
+    int off = v->off;
+    while(i < n){
+      int n1 = n - i;
+      begin_op();
+      ilock(v->f->ip);
+      if ((r = writei(v->f->ip, 1, addr + i, off, n1)) > 0)
+        off += r;
+      iunlock(v->f->ip);
+      end_op();
+
+      if(r != n1){
+        // error from writei
+        break;
+      }
+      i += r;
+    }
+  }
+  if (len >= v->len) {
+    fileclose(v->f);
+    v->ref = 0;
+    v->f = 0;
+    v->off = 0;
+    v->permissions = 0;
+    v->flags = 0;
+  } else {
+    v->len = PGROUNDUP(v->len) - PGROUNDUP(len);
+    if (addr == v->addr) {
+      v->addr = v->addr + PGROUNDUP(len);
+      v->off += PGROUNDUP(len);
+    }
+  }
+  // printf("munmap v->addr %p, len %d\n", (void*)start, len);
+  uint64 va = start;
+  while (va < start + PGROUNDUP(len)) {
+    pte_t* pte = walk(p->pagetable, va, 0);
+    if ((*pte) & PTE_V)
+      uvmunmap(p->pagetable, va, 1, 1);
+    va += PGSIZE;
+  }
+  return 0;
+}
+
+uint64
+sys_munmap(void) {
+  uint64 addr;
+  int len;
+  argaddr(0, &addr);
+  argint(1, &len);
+
+  struct proc* p = myproc();
+
+  int vma_idx = get_vma_idx(addr, p);
+  if (vma_idx != -1) {
+    struct vma* v = &(p->vmas[vma_idx]);
+    return do_unmap(v, len, addr);
+  }
+  return -1;
+}

@@ -1,0 +1,14 @@
+{
+    "editor.detectIndentation": true,
+    "files.associations": {
+        "defs.h": "c",
+        "proc.h": "c",
+        "user.h": "c",
+        "fcntl.h": "c",
+        "riscv.h": "c",
+        "types.h": "c",
+        "e1000_dev.h": "c",
+        "stat.h": "c",
+        "fs.h": "c"
+    },
+}

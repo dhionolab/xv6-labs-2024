@@ -110,6 +110,10 @@ void            yield(void);
 int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
 int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
 void            procdump(void);
+struct vma*     alloc_vma(struct file* f, int len, int permissions, int off, int flags);
+int             repair_vma(int vma_idx, uint64 addr, uint64 err);
+int             get_vma_idx(uint64 addr, struct proc* p);
+int             do_unmap(struct vma* v, int len, uint64 addr);
 
 // swtch.S
 void            swtch(struct context*, struct context*);
