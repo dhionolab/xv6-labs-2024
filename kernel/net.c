@@ -19,6 +19,28 @@ static uint8 host_mac[ETHADDR_LEN] = { 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02 };
 
 static struct spinlock netlock;
 
+#define PORT_QUEUE_SIZE 16
+#define PORT_BUF_SIZE PGSIZE / PORT_QUEUE_SIZE
+
+struct buf_info {
+  short src_port;
+  int src;
+  int len;
+  uint64 buf;
+};
+
+struct port_bind {
+  int valid;
+  int port;
+  struct buf_info bufs[PORT_QUEUE_SIZE];
+  uint32 r;
+  uint32 w;
+};
+
+static struct port_bind* port_binds;
+
+int checkport(int port);
+
 void
 netinit(void)
 {
@@ -37,8 +59,39 @@ sys_bind(void)
   //
   // Your code here.
   //
+  int port;
+  argint(0, &port);
 
-  return -1;
+  acquire(&netlock);
+
+  if (port_binds == 0) {
+    port_binds = (struct port_bind*)kalloc();
+    memset((void*)port_binds, 0, PGSIZE);
+  }
+
+  int exist = 0;
+  uint64 base = (uint64)port_binds;
+  uint64 offset = 0;
+  for (offset = 0; offset < PGSIZE; offset += sizeof(struct port_bind)) {
+    struct port_bind* bd = (struct port_bind*)(base + offset);
+    // printf("port_bind(%p): valid %d, port %d, bufs %p\n", bd, bd->valid, bd->port, (void*)bd->bufs);
+    if (bd->valid == 0) {
+      break;
+    } else if (bd->port == port) {
+      exist = 1;
+      break;
+    }
+  }
+
+  if (!exist) {
+    struct port_bind* bd = (struct port_bind*)(base + offset);
+    bd->valid = 1;
+    bd->port = port;
+    bd->r = 0;
+    bd->w = 0;
+  }
+  release(&netlock);
+  return 0;
 }
 
 //
@@ -77,7 +130,48 @@ sys_recv(void)
   //
   // Your code here.
   //
-  return -1;
+  uint64 ret = 0;
+  int dport;
+  uint64 src;
+  uint64 sport;
+  uint64 buf;
+  int maxlen;
+  argint(0, &dport);
+  argaddr(1, &src);
+  argaddr(2, &sport);
+  argaddr(3, &buf);
+  argint(4, &maxlen);
+
+  acquire(&netlock);
+
+  int ck = checkport(dport);
+  if (ck != -1) {
+    struct port_bind* pb = &port_binds[ck];
+    while (pb->r == pb->w) {
+      sleep(&pb->r, &netlock);
+    }
+    struct proc* p = myproc();
+    int idx = pb->r % PORT_QUEUE_SIZE;
+    copyout(p->pagetable, src, (char*)(&pb->bufs[idx].src), sizeof(pb->bufs[idx].src));
+    copyout(p->pagetable, sport, (char*)(&pb->bufs[idx].src_port), sizeof(pb->bufs[idx].src_port));
+    int len = pb->bufs[idx].len;
+    // printf("maxlen %d\n", maxlen);
+    if (maxlen < pb->bufs[idx].len) {
+      len = maxlen;
+    }
+    copyout(p->pagetable, buf, (char*)pb->bufs[idx].buf, len);
+    ret = len;
+    kfree((void*)(pb->bufs[idx].buf));
+    pb->bufs[idx].buf = 0;
+    pb->r++;
+  } else {
+    release(&netlock);
+    printf("can't find port on recv\n");
+    return -1;
+  }
+
+  release(&netlock);
+  return ret;
 }
 
 // This code is lifted from FreeBSD's ping.c, and is copyright by the Regents
@@ -179,6 +273,26 @@ sys_send(void)
   return 0;
 }
 
+int
+checkport(int port) {
+  if (port_binds == 0) return -1;
+  struct port_bind* pb;
+  uint64 base = (uint64)port_binds;
+  uint64 offset = 0;
+  int idx = 0;
+  for (; offset < PGSIZE; offset += sizeof(struct port_bind), idx++) {
+    pb = (struct port_bind*)(base + offset);
+    if (pb->valid) {
+      if (port == pb->port) {
+        return idx;
+      }
+    } else {
+      break;
+    }
+  }
+  return -1;
+}
+
 void
 ip_rx(char *buf, int len)
 {
@@ -191,7 +305,48 @@ ip_rx(char *buf, int len)
   //
   // Your code here.
   //
+  struct eth* ineth = (struct eth*)buf;
+  struct ip* inip = (struct ip*)(ineth + 1);
+  if (inip->ip_p != IPPROTO_UDP) {
+    kfree(buf);
+    return;
+  }
+  // if (ntohl(inip->ip_dst) != local_ip) {
+  //   printf("rx wrong ip dst\n");
+  //   kfree(buf);
+  //   return;
+  // }
+  struct udp* inudp = (struct udp*)(inip + 1);
+  int dport = ntohs(inudp->dport);
+
+  // if (dport == 2009) {
+  //   printf("recv udps to port 2009\n");
+  // }
+  acquire(&netlock);
   
+  int ck = checkport(dport);
+  if (ck != -1) {
+    // printf("find port\n");
+    char* inbuf = (char*)(inudp + 1);
+    struct port_bind* pb = &(port_binds[ck]);
+    if (pb->w != pb->r + PORT_QUEUE_SIZE) {
+      int idx = pb->w % PORT_QUEUE_SIZE;
+      pb->bufs[idx].src = ntohl(inip->ip_src);
+      pb->bufs[idx].src_port = ntohs(inudp->sport);
+      pb->bufs[idx].len = ntohs(inudp->ulen) - sizeof(struct udp);
+      char* newbuf = (char*)kalloc();
+      memmove(newbuf, inbuf, pb->bufs[idx].len);
+      pb->bufs[idx].buf = (uint64)newbuf;
+      // for (int i = 0; i < len; i++) {
+        //   consputc(newbuf[i]);
+        // }
+        // printf("%d\n", len); nettest grade nettest ping3
+      pb->w++;
+      wakeup(&pb->r);
+    }
+  }
+  kfree(buf);
+  release(&netlock);
 }
 
 //

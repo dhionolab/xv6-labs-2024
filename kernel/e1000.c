@@ -19,6 +19,7 @@ static char *rx_bufs[RX_RING_SIZE];
 static volatile uint32 *regs;
 
 struct spinlock e1000_lock;
+struct spinlock e1000_rx_lock;
 
 // called by pci_init().
 // xregs is the memory address at which the
@@ -29,6 +30,7 @@ e1000_init(uint32 *xregs)
   int i;
 
   initlock(&e1000_lock, "e1000");
+  initlock(&e1000_rx_lock, "e1000_rx");
 
   regs = xregs;
 
@@ -102,7 +104,37 @@ e1000_transmit(char *buf, int len)
   // a pointer so that it can be freed after send completes.
   //
 
+  // static char* last_transmit_buf = 0;
+  acquire(&e1000_lock);
+
+  uint32 tx_idx = regs[E1000_TDT];
+  struct tx_desc* desc = &tx_ring[tx_idx];
   
+  int overflow = 1;
+  if (desc->status & E1000_TXD_STAT_DD) {
+    overflow = 0;
+  }
+  
+  if (overflow) {
+    release(&e1000_lock);
+    return -1;  
+  } else {
+    if (desc->addr) {
+      kfree((void*)desc->addr);
+      desc->addr = 0;
+    }
+    desc->addr = (uint64)buf;
+    desc->cmd |= E1000_TXD_CMD_RS;
+    desc->cmd |= E1000_TXD_CMD_EOP;
+    desc->status = 0;
+    desc->length = len;
+
+    regs[E1000_TDT] = (tx_idx + 1) % RX_RING_SIZE;
+    // last_transmit_buf = buf;
+  }
+
+
+  release(&e1000_lock);
   return 0;
 }
 
@@ -116,6 +148,29 @@ e1000_recv(void)
   // Create and deliver a buf for each packet (using net_rx()).
   //
 
+  acquire(&e1000_rx_lock);
+  uint32 rx_idx = regs[E1000_RDT];
+  uint32 next_rx_idx = (rx_idx + 1) % RX_RING_SIZE;
+  struct rx_desc* next_desc = &rx_ring[next_rx_idx];
+  if (next_desc->status & E1000_RXD_STAT_DD) {
+    uint32 new_rdt = next_rx_idx;
+    for (int i = 0; ; i++) {
+      uint32 curr_idx = (next_rx_idx + i) % RX_RING_SIZE;
+      if (rx_ring[curr_idx].status & E1000_RXD_STAT_DD) {
+        net_rx((char*)(rx_ring[curr_idx].addr), rx_ring[curr_idx].length);
+        rx_ring[curr_idx].addr = (uint64)kalloc();
+        rx_ring[curr_idx].status = (uint8)0;
+        new_rdt = curr_idx;
+        regs[E1000_RDT] = new_rdt; // 处理一个推进一个，不然会有性能问题
+      } else {
+        // new_rdt = curr_idx;
+        break;
+      }
+    }
+  } else {
+    // printf("can not recv\n");
+  }
+  release(&e1000_rx_lock);
 }
 
 void
@@ -125,6 +180,6 @@ e1000_intr(void)
   // without this the e1000 won't raise any
   // further interrupts.
   regs[E1000_ICR] = 0xffffffff;
-
+  // printf("net intr\n");
   e1000_recv();
 }

@@ -472,7 +472,7 @@ ping3()
     }
   }
   sleep(1);
-  
+  printf("send 2009\n");
   //
   // send so many packets from 2008 and 2010 that some of the
   // replies must be dropped due to the requirement
@@ -540,7 +540,7 @@ ping3()
       return 0;
     }
 
-    // printf("port=%d ii=%d: %c%c%c\n", port, ii, ibuf[0], ibuf[1], ibuf[2]);
+    printf("port=%d ii=%d: %c%c%c\n", sport, ii, ibuf[0], ibuf[1], ibuf[2]);
 
     char buf[4];
     buf[0] = 'p';
