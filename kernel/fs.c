@@ -417,7 +417,60 @@ bmap(struct inode *ip, uint bn)
     return addr;
   }
 
+  bn -= NINDIRECT;
+
+  if (bn < NDINDIRECT) {
+    if ((addr = ip->addrs[NDIRECT + 1]) == 0) {
+      addr = balloc(ip->dev);
+      if (addr == 0)
+        return 0;
+      ip->addrs[NDIRECT + 1] = addr;
+    }
+    
+    for (int level = 1; level >= 0; level--) {
+      int bucket_size = 1;
+      for (int i = 0; i < level; i++) {
+        bucket_size *= NINDIRECT;
+      }
+      int index = bn / bucket_size;
+      bn = bn % bucket_size;
+      bp = bread(ip->dev, addr);
+      a = (uint*)bp->data;
+      if ((addr = a[index]) == 0) {
+        addr = balloc(ip->dev);
+        if (addr) {
+          a[index] = addr;
+          log_write(bp);
+        }
+      }
+      brelse(bp);
+      if (level == 0) {
+        return addr;
+      }
+    }
+  }
+
   panic("bmap: out of range");
+}
+
+void btruncIndirect(struct inode* ip, uint bn, uint level) {
+  uint* a;
+  struct buf *bp;
+
+  bp = bread(ip->dev, bn);
+  a = (uint*)bp->data;
+  for (int i = 0; i < NINDIRECT; i++) {
+    if (a[i]) {
+      if (level == 0) {
+        bfree(ip->dev, a[i]);
+      } else {
+        btruncIndirect(ip, a[i], level - 1);
+      }
+      a[i] = 0;
+    }
+  }
+  brelse(bp);
+  bfree(ip->dev, bn);
 }
 
 // Truncate inode (discard contents).
@@ -446,6 +499,12 @@ itrunc(struct inode *ip)
     brelse(bp);
     bfree(ip->dev, ip->addrs[NDIRECT]);
     ip->addrs[NDIRECT] = 0;
+  }
+
+  if (ip->addrs[NDIRECT + 1]) {
+    printf("recycle double indirect\n");
+    btruncIndirect(ip, ip->addrs[NDIRECT + 1], 1);
+    ip->addrs[NDIRECT + 1] = 0;
   }
 
   ip->size = 0;

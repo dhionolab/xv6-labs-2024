@@ -152,6 +152,7 @@ testsymlink(void)
     r = symlink("/testsymlink/4", name);
     if(r) fail("symlink() failed in many test");
   }
+  // printf("jllll----------\n");
   for(int i = 0; i < NINODE+2; i++){
     char name[32];
     memset(name, 0, sizeof(name));
@@ -159,6 +160,7 @@ testsymlink(void)
     strcpy(name, base);
     name[strlen(base)+0] = 'a' + (i / 26);
     name[strlen(base)+1] = 'a' + (i % 26);
+    // printf("open name: %s\n", name);
     fd1 = open(name, O_RDONLY);
     if(fd1 < 0)
       fail("open() failed in many test");

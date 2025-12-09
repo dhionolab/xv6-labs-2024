@@ -301,6 +301,29 @@ create(char *path, short type, short major, short minor)
   return 0;
 }
 
+struct inode*
+get_real_inode(char* path, int depth) {
+  if (depth > 10) {
+    return 0;
+  }
+  struct inode* ip;
+  if ((ip = namei(path)) == 0) {
+    return 0;
+  }
+  ilock(ip);
+  if (ip->type == T_SYMLINK) {
+    char linkto_path[MAXPATH];
+    readi(ip, 0, (uint64)linkto_path, 0, MAXPATH);
+    iunlockput(ip);
+    if ((ip = get_real_inode(linkto_path, depth + 1)) == 0) {
+      return 0;
+    }
+    ilock(ip);
+  }
+  iunlock(ip);
+  return ip;
+}
+
 uint64
 sys_open(void)
 {
@@ -339,6 +362,21 @@ sys_open(void)
     iunlockput(ip);
     end_op();
     return -1;
+  }
+
+  // printf("open : %s\n", path);
+  if (ip->type == T_SYMLINK) {
+    char linkto_path[MAXPATH];
+    readi(ip, 0, (uint64)linkto_path, 0, MAXPATH);
+    if ((omode & O_NOFOLLOW) == 0) {
+      // printf("get linkto_path : %s\n", linkto_path);
+      iunlockput(ip);
+      if ((ip = get_real_inode(linkto_path, 0)) == 0) {
+        end_op();
+        return -1;
+      }
+      ilock(ip);
+    }
   }
 
   if((f = filealloc()) == 0 || (fd = fdalloc(f)) < 0){
@@ -501,5 +539,57 @@ sys_pipe(void)
     fileclose(wf);
     return -1;
   }
+  return 0;
+}
+
+uint64
+sys_symlink(void) {
+  char target[MAXPATH], path[MAXPATH];
+  memset(target, 0, sizeof(target));
+  memset(path, 0, sizeof(path));
+  char name[DIRSIZ];
+  struct inode* dp;
+  struct inode* ip;
+
+  if (argstr(0, target, MAXPATH) < 0 || argstr(1, path, MAXPATH) < 0) {
+    return -1;
+  }
+  
+  begin_op();
+  
+  if ((dp = nameiparent(path, name)) == 0) {
+    end_op();
+    printf("parent not exists\n");
+    return -1;
+  }
+  iput(dp);
+
+  if ((ip = namei(path)) != 0) {
+    iput(ip);
+    end_op();
+    // printf("already exists\n");
+    return -1;
+  }
+
+  if ((ip = create(path, T_SYMLINK, 0, 0)) == 0) {
+    end_op();
+    printf("can't creat symlink\n");
+    return -1;
+  }
+
+  // printf("path: %s, target len: %d\n", path, strlen(target));
+  if (writei(ip, 0, (uint64)target, 0, MAXPATH) < 0) {
+    iunlockput(ip);
+    end_op();
+    return -1;
+  }
+  
+  // char tmp[MAXPATH];
+  // memset(tmp, 0, sizeof(tmp));
+  // readi(ip, 0, (uint64)tmp, 0, MAXPATH);
+  // printf("echo write : %s\n", tmp);
+  
+  iunlockput(ip);
+  end_op();
   return 0;
 }
