@@ -124,6 +124,11 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  p->alarm_interval = 0;
+  p->alarm_handler = 0;
+  p->alarm_ticks = 0;
+  p->alarm_resum_addr = 0;
+  p->alarm_busy = 0;
 
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
@@ -692,4 +697,21 @@ procdump(void)
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
   }
+}
+
+int sigalarm(int tks, void (*handler)()) {
+  struct proc *p = myproc();
+  p->alarm_interval = tks;
+  p->alarm_handler = handler;
+  p->alarm_ticks = 0;
+  return 0;
+}
+
+int sigreturn(void) {
+  struct proc *p = myproc();
+  // p->trapframe->epc = p->alarm_resum_addr;
+  *(p->trapframe) = p->alarm_backup_trapframe;
+  p->alarm_ticks = 0;
+  p->alarm_busy = 0;
+  return p->trapframe->a0;
 }

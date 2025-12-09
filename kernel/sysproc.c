@@ -67,6 +67,7 @@ sys_sleep(void)
     sleep(&ticks, &tickslock);
   }
   release(&tickslock);
+  backtrace();
   return 0;
 }
 
@@ -90,4 +91,20 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+// int ticks, void (*handler)()
+uint64 
+sys_sigalarm(void) {
+  int tks;
+  uint64 handler_ptr;
+  argint(0, &tks);
+  argaddr(1, &handler_ptr);
+  void (*handler)() = (void (*)())handler_ptr;
+  // printf("tks %d, handler addr %p\n", tks, handler);
+  return sigalarm(tks, handler);
+}
+
+uint64 
+sys_sigreturn(void) {
+  return sigreturn();
 }

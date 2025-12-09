@@ -76,6 +76,17 @@ usertrap(void)
   if(killed(p))
     exit(-1);
 
+  if (which_dev == 2) {
+    if (p->alarm_interval > 0) {
+      p->alarm_ticks += 1;
+      if (!p->alarm_busy && p->alarm_ticks >= p->alarm_interval) {
+        p->alarm_busy = 1;
+        // p->alarm_resum_addr = p->trapframe->epc;
+        p->alarm_backup_trapframe = *p->trapframe;
+        p->trapframe->epc = (uint64)p->alarm_handler;
+      }
+    }
+  }
   // give up the CPU if this is a timer interrupt.
   if(which_dev == 2)
     yield();
