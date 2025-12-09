@@ -33,8 +33,9 @@ simpletest()
     exit(-1);
   }
 
-  if(pid == 0)
+  if(pid == 0) {
     exit(0);
+  }
 
   wait(0);
 
@@ -203,6 +204,7 @@ forkforktest()
 
     for(int nc = 0; nc < children; nc++){
       int st;
+      // printf("%p\n", &st);
       wait(&st);
     }
   }

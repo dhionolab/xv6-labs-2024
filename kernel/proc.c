@@ -347,7 +347,6 @@ void
 exit(int status)
 {
   struct proc *p = myproc();
-
   if(p == initproc)
     panic("init exiting");
 
@@ -422,7 +421,6 @@ wait(uint64 addr)
         release(&pp->lock);
       }
     }
-
     // No point waiting if we don't have any children.
     if(!havekids || killed(p)){
       release(&wait_lock);

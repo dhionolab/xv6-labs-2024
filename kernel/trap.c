@@ -16,6 +16,9 @@ void kernelvec();
 
 extern int devintr();
 
+extern struct spinlock pg_ref_lock;
+extern int pg_ref_cnt[];
+
 void
 trapinit(void)
 {
@@ -49,6 +52,9 @@ usertrap(void)
   
   // save user program counter.
   p->trapframe->epc = r_sepc();
+  if (p->trapframe->epc > 0x500000000000000) {
+    printf("heredddd\n");
+  }
   
   if(r_scause() == 8){
     // system call
@@ -67,11 +73,42 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+  } else if (r_scause() == 0xf && r_stval() < MAXVA && r_stval() >= 0) {
+      // printf("stval %p, epc %p\n", (void*)r_stval(), (void*)p->trapframe->epc);
+      pte_t* pte = walk(p->pagetable, r_stval(), 0);
+      if (pte == 0) {
+        setkilled(p);
+      } else {
+        // uint64 va = PGROUNDDOWN(r_stval());
+        uint64 pa = PTE2PA(*pte);
+        uint flags = PTE_FLAGS(*pte);
+        if (flags & PTE_RSV) {
+          char* mem = kalloc();
+          if (mem == 0) {
+            setkilled(p);
+          } else {
+            // flags &= (~PTE_RSV);
+            flags |= PTE_W;
+            memmove(mem, (char*)pa, PGSIZE);
+            // *pte = PA2PTE(mem) | flags;
+            // mappages(p->pagetable, PGROUNDDOWN((uint64)r_stval()), PGSIZE, (uint64)mem, flags);
+            *pte = PA2PTE((uint64)mem) | flags;
+            // acquire(&pg_ref_lock);
+            // pg_ref_cnt[((uint64)mem - KERNBASE) / PGSIZE] += 1;
+            // release(&pg_ref_lock);
+            // if (cnt == 0) {
+            kfree((void*)pa);
+            // }
+          }
+        } else {
+          setkilled(p);
+        }
+      }
   } else {
     printf("usertrap(): unexpected scause 0x%lx pid=%d\n", r_scause(), p->pid);
     printf("            sepc=0x%lx stval=0x%lx\n", r_sepc(), r_stval());
-    setkilled(p);
-  }
+      setkilled(p);
+    }
 
   if(killed(p))
     exit(-1);
@@ -138,6 +175,9 @@ kerneltrap()
   uint64 sepc = r_sepc();
   uint64 sstatus = r_sstatus();
   uint64 scause = r_scause();
+  if (sepc > 0x500000000000000) {
+    printf("kennfnfnnf\n");
+  }
   
   if((sstatus & SSTATUS_SPP) == 0)
     panic("kerneltrap: not from supervisor mode");
